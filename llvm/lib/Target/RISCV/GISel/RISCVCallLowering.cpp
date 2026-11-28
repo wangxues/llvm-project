@@ -24,6 +24,16 @@
 
 using namespace llvm;
 
+/// Return the routine that assigns arguments and return values of calling
+/// convention \p CC. It has to match the one SelectionDAG uses.
+static RISCVCCAssignFn *getCCAssignFn(CallingConv::ID CC) {
+  if (CC == CallingConv::Fast)
+    return CC_RISCV_FastCC;
+  if (CC == CallingConv::PreserveNone)
+    return CC_RISCV_PreserveNone;
+  return CC_RISCV;
+}
+
 namespace {
 
 struct RISCVOutgoingValueAssigner : public CallLowering::OutgoingValueAssigner {
@@ -419,7 +429,7 @@ bool RISCVCallLowering::lowerReturn(MachineIRBuilder &MIRBuilder,
     splitToValueTypes(OrigRetInfo, SplitRetInfos, DL, CC);
 
     RISCVOutgoingValueAssigner Assigner(
-        (CC == CallingConv::Fast) ? CC_RISCV_FastCC : (CC == CallingConv::PreserveNone ? CC_RISCV_PreserveNone : CC_RISCV),
+        getCCAssignFn(CC),
         /*IsRet=*/true);
     RISCVOutgoingValueHandler Handler(MIRBuilder, MF.getRegInfo(), Ret);
     if (!determineAndHandleAssignments(Handler, Assigner, SplitRetInfos,
@@ -453,8 +463,11 @@ bool RISCVCallLowering::canLowerReturn(MachineFunction &MF,
 
   for (unsigned I = 0, E = Outs.size(); I < E; ++I) {
     MVT VT = MVT::getVT(Outs[I].Ty);
-    if (CC_RISCV(I, VT, VT, CCValAssign::Full, Outs[I].Flags[0], CCInfo,
-                 /*IsFixed=*/true, /*isRet=*/true, nullptr))
+    RISCVCCAssignFn *RetFn = CallConv == CallingConv::PreserveNone
+                                 ? CC_RISCV_PreserveNone
+                                 : CC_RISCV;
+    if (RetFn(I, VT, VT, CCValAssign::Full, Outs[I].Flags[0], CCInfo,
+              /*IsFixed=*/true, /*isRet=*/true, nullptr))
       return false;
   }
   return true;
@@ -566,9 +579,7 @@ bool RISCVCallLowering::lowerFormalArguments(MachineIRBuilder &MIRBuilder,
     ++Index;
   }
 
-  RISCVIncomingValueAssigner Assigner(CC == CallingConv::Fast ? CC_RISCV_FastCC
-                                                              : CC_RISCV,
-                                      /*IsRet=*/false);
+  RISCVIncomingValueAssigner Assigner(getCCAssignFn(CC), /*IsRet=*/false);
   RISCVFormalArgHandler Handler(MIRBuilder, MF.getRegInfo());
 
   SmallVector<CCValAssign, 16> ArgLocs;
@@ -628,9 +639,7 @@ bool RISCVCallLowering::lowerCall(MachineIRBuilder &MIRBuilder,
   const TargetRegisterInfo *TRI = Subtarget.getRegisterInfo();
   Call.addRegMask(TRI->getCallPreservedMask(MF, Info.CallConv));
 
-  RISCVOutgoingValueAssigner ArgAssigner(
-      CC == CallingConv::Fast ? CC_RISCV_FastCC : CC_RISCV,
-      /*IsRet=*/false);
+  RISCVOutgoingValueAssigner ArgAssigner(getCCAssignFn(CC), /*IsRet=*/false);
   RISCVOutgoingValueHandler ArgHandler(MIRBuilder, MF.getRegInfo(), Call);
   if (!determineAndHandleAssignments(ArgHandler, ArgAssigner, SplitArgInfos,
                                      MIRBuilder, CC, Info.IsVarArg))
@@ -657,7 +666,7 @@ bool RISCVCallLowering::lowerCall(MachineIRBuilder &MIRBuilder,
     splitToValueTypes(Info.OrigRet, SplitRetInfos, DL, CC);
 
     RISCVIncomingValueAssigner RetAssigner(
-        (CC == CallingConv::Fast) ? CC_RISCV_FastCC : (CC == CallingConv::PreserveNone ? CC_RISCV_PreserveNone : CC_RISCV),
+        getCCAssignFn(CC),
         /*IsRet=*/true);
     RISCVCallReturnHandler RetHandler(MIRBuilder, MF.getRegInfo(), Call);
     if (!determineAndHandleAssignments(RetHandler, RetAssigner, SplitRetInfos,

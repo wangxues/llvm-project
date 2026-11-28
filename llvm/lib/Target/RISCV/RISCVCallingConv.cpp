@@ -356,11 +356,9 @@ bool llvm::CC_RISCV(unsigned ValNo, MVT ValVT, MVT LocVT,
     }
   }
 
-  // Any return value split into more than two values can't be returned
-  // directly, except for PreserveNone which allows using many registers.
-  // Vectors are returned via the available vector registers.
-  if (!LocVT.isVector() && IsRet && ValNo > 1 &&
-      State.getCallingConv() != CallingConv::PreserveNone)
+  // Any return value split in to more than two values can't be returned
+  // directly. Vectors are returned via the available vector registers.
+  if (!LocVT.isVector() && IsRet && ValNo > 1)
     return true;
 
   // UseGPRForF16_F32 if targeting one of the soft-float ABIs, if passing a
@@ -618,51 +616,55 @@ bool llvm::CC_RISCV(unsigned ValNo, MVT ValVT, MVT LocVT,
   return false;
 }
 
-// FastCC has less than 1% performance improvement for some particular
-// benchmark. But theoretically, it may have benefit for some cases.
-// PreserveNone: like FastCC but with a wider register pool including all non-reserved GPRs
-static ArrayRef<MCPhysReg> getPN_GPRs() {
-  static const MCPhysReg PNGPRs[] = {
-      // X5-X7 (t0-t2)
-      RISCV::X5, RISCV::X6, RISCV::X7,
-      // X9 (s1)
-      RISCV::X9,
-      // X10-X17 (a0-a7)
-      RISCV::X10, RISCV::X11, RISCV::X12, RISCV::X13, RISCV::X14, RISCV::X15, RISCV::X16, RISCV::X17,
-      // X18-X27 (s2-s11)
-      RISCV::X18, RISCV::X19, RISCV::X20, RISCV::X21, RISCV::X22, RISCV::X23, RISCV::X24, RISCV::X25, RISCV::X26, RISCV::X27,
-      // X28-X31 (t3-t6)
-      RISCV::X28, RISCV::X29, RISCV::X30, RISCV::X31};
-  return ArrayRef(PNGPRs);
-}
+// Arguments and return values of a non-variadic preserve_none function are
+// assigned to these GPRs, in this order. X0-X4 and X8 have fixed roles in the
+// ABI. X6 and X7 are left out because the backend uses them as scratch
+// registers while the arguments are still live: a direct tail call is expanded
+// to AUIPC+JALR through X6 (X7 with Zicfilp) when the instruction is encoded,
+// after register allocation, the inline stack probe clobbers both in the
+// prologue, and the KCFI check clobbers both right before a call. Registers
+// that are callee-saved in the standard convention come first, so that a
+// preserve_none function can call a standard function without saving and
+// reloading its arguments. X5 comes last because frame lowering takes it as a
+// scratch register whenever it is not live.
+static const MCPhysReg PreserveNoneArgGPRs[] = {
+    RISCV::X9,  RISCV::X18, RISCV::X19, RISCV::X20, RISCV::X21, RISCV::X22,
+    RISCV::X23, RISCV::X24, RISCV::X25, RISCV::X26, RISCV::X27, RISCV::X10,
+    RISCV::X11, RISCV::X12, RISCV::X13, RISCV::X14, RISCV::X15, RISCV::X16,
+    RISCV::X17, RISCV::X28, RISCV::X29, RISCV::X30, RISCV::X31, RISCV::X5};
+static const MCPhysReg PreserveNoneArgGPRF16s[] = {
+    RISCV::X9_H,  RISCV::X18_H, RISCV::X19_H, RISCV::X20_H, RISCV::X21_H,
+    RISCV::X22_H, RISCV::X23_H, RISCV::X24_H, RISCV::X25_H, RISCV::X26_H,
+    RISCV::X27_H, RISCV::X10_H, RISCV::X11_H, RISCV::X12_H, RISCV::X13_H,
+    RISCV::X14_H, RISCV::X15_H, RISCV::X16_H, RISCV::X17_H, RISCV::X28_H,
+    RISCV::X29_H, RISCV::X30_H, RISCV::X31_H, RISCV::X5_H};
+static const MCPhysReg PreserveNoneArgGPRF32s[] = {
+    RISCV::X9_W,  RISCV::X18_W, RISCV::X19_W, RISCV::X20_W, RISCV::X21_W,
+    RISCV::X22_W, RISCV::X23_W, RISCV::X24_W, RISCV::X25_W, RISCV::X26_W,
+    RISCV::X27_W, RISCV::X10_W, RISCV::X11_W, RISCV::X12_W, RISCV::X13_W,
+    RISCV::X14_W, RISCV::X15_W, RISCV::X16_W, RISCV::X17_W, RISCV::X28_W,
+    RISCV::X29_W, RISCV::X30_W, RISCV::X31_W, RISCV::X5_W};
+static ArrayRef<MCPhysReg> getPN_GPRs() { return ArrayRef(PreserveNoneArgGPRs); }
 static ArrayRef<MCPhysReg> getPN_GPRF16s() {
-  static const MCPhysReg PNGPRsH[] = {
-      RISCV::X5_H, RISCV::X6_H, RISCV::X7_H, RISCV::X9_H,
-      RISCV::X10_H, RISCV::X11_H, RISCV::X12_H, RISCV::X13_H,
-      RISCV::X14_H, RISCV::X15_H, RISCV::X16_H, RISCV::X17_H,
-      RISCV::X18_H, RISCV::X19_H, RISCV::X20_H, RISCV::X21_H,
-      RISCV::X22_H, RISCV::X23_H, RISCV::X24_H, RISCV::X25_H,
-      RISCV::X26_H, RISCV::X27_H, RISCV::X28_H, RISCV::X29_H,
-      RISCV::X30_H, RISCV::X31_H};
-  return ArrayRef(PNGPRsH);
+  return ArrayRef(PreserveNoneArgGPRF16s);
 }
 static ArrayRef<MCPhysReg> getPN_GPRF32s() {
-  static const MCPhysReg PNGPRsW[] = {
-      RISCV::X5_W, RISCV::X6_W, RISCV::X7_W, RISCV::X9_W,
-      RISCV::X10_W, RISCV::X11_W, RISCV::X12_W, RISCV::X13_W,
-      RISCV::X14_W, RISCV::X15_W, RISCV::X16_W, RISCV::X17_W,
-      RISCV::X18_W, RISCV::X19_W, RISCV::X20_W, RISCV::X21_W,
-      RISCV::X22_W, RISCV::X23_W, RISCV::X24_W, RISCV::X25_W,
-      RISCV::X26_W, RISCV::X27_W, RISCV::X28_W, RISCV::X29_W,
-      RISCV::X30_W, RISCV::X31_W};
-  return ArrayRef(PNGPRsW);
+  return ArrayRef(PreserveNoneArgGPRF32s);
 }
 
+// preserve_none assigns arguments and return values in the same way, to all
+// 32 FPRs, the RVV argument registers and the GPRs above. No GPR, FPR or
+// vector register is preserved by the callee except X1 and X8 (CSR_NoneRegs).
 bool llvm::CC_RISCV_PreserveNone(unsigned ValNo, MVT ValVT, MVT LocVT,
                            CCValAssign::LocInfo LocInfo,
                            ISD::ArgFlagsTy ArgFlags, CCState &State,
                            bool IsFixed, bool IsRet, Type *OrigTy) {
-  // Use FastCC logic but with PN register pools and without the 2-return limit
+  // Variadic functions keep the standard argument layout, which the
+  // va_start/va_arg lowering relies on.
+  if (State.isVarArg())
+    return CC_RISCV(ValNo, ValVT, LocVT, LocInfo, ArgFlags, State, IsFixed,
+                    IsRet, OrigTy);
+
   const MachineFunction &MF = State.getMachineFunction();
   const RISCVSubtarget &Subtarget = MF.getSubtarget<RISCVSubtarget>();
   const RISCVTargetLowering &TLI = *Subtarget.getTargetLowering();
@@ -741,6 +743,9 @@ bool llvm::CC_RISCV_PreserveNone(unsigned ValNo, MVT ValVT, MVT LocVT,
       State.addLoc(CCValAssign::getReg(ValNo, ValVT, Reg, LocVT, LocInfo));
       return false;
     }
+    // A return value cannot be passed indirectly.
+    if (IsRet)
+      return true;
     if (LocVT.isScalableVector() || State.getFirstUnallocated(ArgGPRs) != ArgGPRs.size()) {
       LocInfo = CCValAssign::Indirect;
       LocVT = XLenVT;
@@ -754,6 +759,13 @@ bool llvm::CC_RISCV_PreserveNone(unsigned ValNo, MVT ValVT, MVT LocVT,
     }
   }
 
+  // There is no stack area for return values in this convention. A return
+  // value that does not fit in registers fails here, so that CanLowerReturn
+  // demotes the whole return value to a hidden sret pointer, and the callee
+  // and its callers agree on that.
+  if (IsRet)
+    return true;
+
   if (LocVT == XLenVT || LocVT == MVT::f16 || LocVT == MVT::bf16 ||
       LocVT == MVT::f32 || LocVT == MVT::f64 || LocVT.isFixedLengthVector()) {
     Align StackAlign = MaybeAlign(ValVT.getScalarSizeInBits() / 8).valueOrOne();
@@ -765,6 +777,8 @@ bool llvm::CC_RISCV_PreserveNone(unsigned ValNo, MVT ValVT, MVT LocVT,
   return true;
 }
 
+// FastCC has less than 1% performance improvement for some particular
+// benchmark. But theoretically, it may have benefit for some cases.
 bool llvm::CC_RISCV_FastCC(unsigned ValNo, MVT ValVT, MVT LocVT,
                            CCValAssign::LocInfo LocInfo,
                            ISD::ArgFlagsTy ArgFlags, CCState &State,

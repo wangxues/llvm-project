@@ -69,14 +69,8 @@ RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   auto &Subtarget = MF->getSubtarget<RISCVSubtarget>();
   if (MF->getFunction().getCallingConv() == CallingConv::GHC)
     return CSR_NoRegs_SaveList;
-  if (MF->getFunction().getCallingConv() == CallingConv::PreserveNone) {
-    for (const BasicBlock &Block : MF->getFunction())
-      for (const Instruction &Inst : Block)
-        if (const auto *Call = dyn_cast<CallBase>(&Inst))
-          if (Call->getCallingConv() == CallingConv::PreserveAll)
-            return CSR_IPRA_SaveList;
-    return CSR_NoRegs_SaveList;
-  }
+  if (MF->getFunction().getCallingConv() == CallingConv::PreserveNone)
+    return CSR_NoneRegs_SaveList;
   if (MF->getFunction().getCallingConv() == CallingConv::PreserveAll) {
     if (Subtarget.hasStdExtE())
       report_fatal_error("RISC-V preserve_allcc is not supported on RVE");
@@ -840,7 +834,7 @@ RISCVRegisterInfo::getCallPreservedMask(const MachineFunction & MF,
   if (CC == CallingConv::GHC)
     return CSR_NoRegs_RegMask;
   if (CC == CallingConv::PreserveNone)
-    return CSR_NoRegs_RegMask;
+    return CSR_NoneRegs_RegMask;
   if (CC == CallingConv::PreserveAll) {
     if (Subtarget.hasStdExtE())
       report_fatal_error("RISC-V preserve_allcc is not supported on RVE");

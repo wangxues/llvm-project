@@ -42,6 +42,12 @@ def CSR_ILP32D_LP64D_V
 // Needed for implementation of RISCVRegisterInfo::getNoPreservedMask()
 def CSR_NoRegs : CalleeSavedRegs<(add)>;
 
+// preserve_none preserves no general purpose register, but a function that
+// clobbers the return address or the frame pointer still has to save it, as
+// in the standard calling conventions: a non-tail call writes X1, and X8 must
+// survive for callers that keep a frame pointer.
+def CSR_NoneRegs : CalleeSavedRegs<(add X1, X8)>;
+
 def CSR_IPRA : CalleeSavedRegs<(add X1)>;
 
 // Interrupt handler needs to save/restore all registers that are used,

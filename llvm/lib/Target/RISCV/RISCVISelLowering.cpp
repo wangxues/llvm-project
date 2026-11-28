@@ -22431,6 +22431,13 @@ SDValue RISCVTargetLowering::LowerFormalArguments(
   return Chain;
 }
 
+/// Return the routine that assigns the return values of calling convention
+/// \p CC. CanLowerReturn, LowerReturn and the result of LowerCall must use the
+/// same one, or the callee and its callers disagree on the result registers.
+static RISCVCCAssignFn *getReturnCCAssignFn(CallingConv::ID CC) {
+  return CC == CallingConv::PreserveNone ? CC_RISCV_PreserveNone : CC_RISCV;
+}
+
 /// isEligibleForTailCallOptimization - Check whether the call is eligible
 /// for tail call optimization.
 /// Note: This is modelled after ARM's IsEligibleForTailCallOptimization.
@@ -22807,7 +22814,8 @@ SDValue RISCVTargetLowering::LowerCall(CallLoweringInfo &CLI,
   // Assign locations to each value returned by this call.
   SmallVector<CCValAssign, 16> RVLocs;
   CCState RetCCInfo(CallConv, IsVarArg, MF, RVLocs, *DAG.getContext());
-  analyzeInputArgs(MF, RetCCInfo, Ins, /*IsRet=*/true, CC_RISCV);
+  analyzeInputArgs(MF, RetCCInfo, Ins, /*IsRet=*/true,
+                   getReturnCCAssignFn(CallConv));
 
   // Copy all of the result registers out of their specified physreg.
   for (unsigned i = 0, e = RVLocs.size(); i != e; ++i) {
@@ -22846,10 +22854,9 @@ bool RISCVTargetLowering::CanLowerReturn(
   for (unsigned i = 0, e = Outs.size(); i != e; ++i) {
     MVT VT = Outs[i].VT;
     ISD::ArgFlagsTy ArgFlags = Outs[i].Flags;
-    if (((CallConv == CallingConv::Fast || CallConv == CallingConv::PreserveNone)
-             ? CC_RISCV_FastCC
-             : CC_RISCV)(i, VT, VT, CCValAssign::Full, ArgFlags, CCInfo,
-                        /*IsFixed=*/true, /*IsRet=*/true, nullptr))
+    if (getReturnCCAssignFn(CallConv)(i, VT, VT, CCValAssign::Full, ArgFlags,
+                                      CCInfo, /*IsFixed=*/true, /*IsRet=*/true,
+                                      nullptr))
       return false;
   }
   return true;
@@ -22872,10 +22879,7 @@ RISCVTargetLowering::LowerReturn(SDValue Chain, CallingConv::ID CallConv,
                  *DAG.getContext());
 
   analyzeOutputArgs(DAG.getMachineFunction(), CCInfo, Outs, /*IsRet=*/true,
-                    nullptr,
-                    (CallConv == CallingConv::Fast)
-                        ? CC_RISCV_FastCC
-                        : (CallConv == CallingConv::PreserveNone ? CC_RISCV_PreserveNone : CC_RISCV));
+                    nullptr, getReturnCCAssignFn(CallConv));
 
   if (CallConv == CallingConv::GHC && !RVLocs.empty())
     report_fatal_error("GHC functions return void only");
